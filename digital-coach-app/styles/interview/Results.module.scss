@@ -221,6 +221,13 @@ $gradient-card: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
   }
+
+  .scoreMax {
+    font-size: 1rem;
+    font-weight: 600;
+    color: $text-dark;
+    opacity: 0.6;
+  }
 }
 
 .feedbackText {

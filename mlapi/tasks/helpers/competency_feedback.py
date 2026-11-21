@@ -6,8 +6,9 @@ from schemas import (
     CompetencyFeedback,
     OverallCompetencyFeedback
 )
-from schemas.audio import SentimentAnalysisResult
+from schemas.audio import SentimentAnalysisResult, SentimentResult
 from utils.logger_config import get_logger
+from typing import List
 import re
 from .constants import (
     FILLER_WORDS,
@@ -25,11 +26,15 @@ from .constants import (
     BASE_ENGAGEMENT_SCORE,
     MONOTONE_PENALTY,
     MIN_SENTIMENT_VARIETY_RATIO,
-    KEYWORD_BONUS_LIMIT,
+    VOCABULARY_BONUS_LIMIT,
+    VOCABULARY_FOR_FULL_BONUS,
+    MIN_SUBSTANTIVE_WORD_LENGTH,
     SENTIMENT_BONUS_LIMIT,
     SENTIMENT_VARIETY_BONUS_RATIO,
-    KEYWORD_REVELANCE_THRESHOLD,
-    KEYWORD_POINTS,
+    INTERVIEWER_SPEAKER_LABEL,
+    INTERVIEWER_WPM,
+    MIN_CANDIDATE_TIME_SHARE,
+    MIN_SPEAKING_MINUTES,
 )
 
 logger = get_logger(__name__)
@@ -125,106 +130,237 @@ def _analyze_confidence(
 
     return result
 
-def _analyze_communication_clarity(
-    audio_analysis: SentimentAnalysisResult
-) -> CompetencyFeedback:
+# Common words that carry little meaning; excluded when measuring substantive vocabulary for engagement.
+_STOPWORDS = {
+    "that", "this", "with", "have", "from", "they", "their", "there", "then", "than", "them",
+    "were", "what", "when", "where", "which", "while", "would", "could", "should", "about",
+    "just", "like", "really", "very", "into", "your", "yours", "been", "being", "also", "some",
+    "because", "will", "well", "know", "mean", "think", "kind", "sort", "maybe", "okay", "yeah",
+}
+
+
+def split_transcript(transcript: str | List[str] | None) -> tuple[str, str]:
     """
-    Analyzes communication clarity based on pacing (WPM). Could be extended in the future with grammar.
+    Splits an interview transcript into the candidate's speech and the interviewer's speech.
+
+    The frontend stores the transcript as lines of the form "<Speaker>: <text>", where the AI avatar's
+    lines are labelled "Interviewer" and the candidate's lines are labelled with their name.
+    Lines without a speaker label are attributed to the candidate.
 
     Args:
-        audio_analysis (SentimentAnalysisResult): Audio sentiment analysis results
+        transcript (str | List[str] | None): Transcript as a single string or a list of dialogue lines.
 
     Returns:
-        CompetencyFeedback: Score and evaluation on communication clarity
+        tuple[str, str]: (candidate_text, interviewer_text)
+    """
+    if not transcript:
+        return "", ""
+
+    lines = transcript if isinstance(transcript, list) else transcript.splitlines()
+
+    candidate_lines, interviewer_lines = [], []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        speaker, sep, text = line.partition(":")
+        if sep and speaker.strip().lower() == INTERVIEWER_SPEAKER_LABEL:
+            interviewer_lines.append(text.strip())
+        elif sep and len(speaker.split()) <= 3:
+            # "<Name>: text" -> candidate line (short prefix = speaker label, not a sentence containing a colon)
+            candidate_lines.append(text.strip())
+        else:
+            candidate_lines.append(line)
+
+    return " ".join(candidate_lines), " ".join(interviewer_lines)
+
+
+def parse_duration_seconds(duration: str | int | float | None) -> float:
+    """
+    Converts an interview duration into seconds.
+
+    Args:
+        duration: Either a number of seconds or a string formatted as "MMm SSs" (e.g. "5m 30s").
+
+    Returns:
+        float: Duration in seconds (0.0 if it cannot be parsed).
+    """
+    if duration is None:
+        return 0.0
+    if isinstance(duration, (int, float)):
+        return float(max(duration, 0))
+
+    minutes = re.search(r"(\d+(?:\.\d+)?)\s*m", duration)
+    seconds = re.search(r"(\d+(?:\.\d+)?)\s*s", duration)
+    if not minutes and not seconds:
+        return 0.0
+    return (float(minutes.group(1)) if minutes else 0.0) * 60 + (float(seconds.group(1)) if seconds else 0.0)
+
+
+def estimate_candidate_speaking_minutes(duration_seconds: float, interviewer_text: str) -> float:
+    """
+    Estimates how long the candidate spent answering, since per-turn timestamps aren't stored.
+
+    The interviewer's talk time is estimated from its word count at INTERVIEWER_WPM and subtracted from
+    the session duration. The result is bounded below so a long interviewer monologue or a tiny session
+    can't produce an absurd WPM.
+
+    Args:
+        duration_seconds (float): Total session duration in seconds.
+        interviewer_text (str): Everything the interviewer said.
+
+    Returns:
+        float: Estimated candidate speaking time in minutes.
+    """
+    interviewer_seconds = len(interviewer_text.split()) / INTERVIEWER_WPM * 60
+    candidate_seconds = max(duration_seconds - interviewer_seconds, duration_seconds * MIN_CANDIDATE_TIME_SHARE)
+    return max(candidate_seconds / 60.0, MIN_SPEAKING_MINUTES)
+
+
+def _analyze_communication_clarity(
+    candidate_text: str,
+    speaking_minutes: float,
+) -> CompetencyFeedback:
+    """
+    Analyzes communication clarity based on the candidate's pacing (words per minute).
+    Could be extended in the future with grammar or sentence-structure checks.
+
+    Args:
+        candidate_text (str): Everything the candidate said.
+        speaking_minutes (float): Estimated time the candidate spent speaking, in minutes.
+
+    Returns:
+        CompetencyFeedback: Score (0 - MAX_CLARITY_SCORE) and evaluation on communication clarity
     """
     logger.info("Analyzing communication clarity from interview transcript.")
-    # Compute speech rate (words per minute)
-    words = audio_analysis.transcript.split()
-    duration_mins = max(audio_analysis.duration / 60.0, 0.5) # duration in minutes, avoid division by zero
-    speech_rate = len(words) / duration_mins # words per minute (WPM)
-    
-    # Generate evaluation
-    result = CompetencyFeedback(score=round(clarity_score, 2))
 
-    # Compute clarity score based on speech rate (and future metrics)
+    word_count = len(candidate_text.split())
+    if word_count == 0:
+        logger.warning("No candidate speech found; clarity score set to 0.")
+        return CompetencyFeedback(
+            score=0,
+            evaluation="We couldn't detect any spoken answers, so clarity couldn't be measured. Make sure your microphone is picking you up.",
+        )
+
+    speech_rate = word_count / max(speaking_minutes, MIN_SPEAKING_MINUTES)  # words per minute (WPM)
 
     # speech rate within optimal range
     if MIN_OPTIMAL_WPM <= speech_rate <= MAX_OPTIMAL_WPM:
         clarity_score = MAX_CLARITY_SCORE
-        result.evaluation = f"Excellent pacing at {int(speech_rate)} WPM; your delivery was very clear and easy to follow."
+        evaluation = f"Excellent pacing at {int(speech_rate)} WPM; your delivery was very clear and easy to follow."
     # speech rate too slow
     elif speech_rate < MIN_OPTIMAL_WPM:
         deviation = (MIN_OPTIMAL_WPM - speech_rate) * WPM_PENALTY
         clarity_score = max(0, MAX_CLARITY_SCORE - deviation)
-        result.evaluation = f"Your pacing was a bit slow at {int(speech_rate)} WPM; consider speaking a little faster."
+        evaluation = f"Your pacing was a bit slow at {int(speech_rate)} WPM; aim for {MIN_OPTIMAL_WPM}-{MAX_OPTIMAL_WPM} WPM by trimming long pauses between ideas."
     # speech rate too fast
-    else: # speech_rate > MAX_OPTIMAL_WPM
+    else:
         deviation = (speech_rate - MAX_OPTIMAL_WPM) * WPM_PENALTY
         clarity_score = max(0, MAX_CLARITY_SCORE - deviation)
-        result.evaluation = f"Your pacing was quite fast at {int(speech_rate)} WPM; consider slowing down to give the interviewer time to process your key points."
+        evaluation = f"Your pacing was quite fast at {int(speech_rate)} WPM; consider slowing down to give the interviewer time to process your key points."
 
-    logger.info(f"Communication clarity analysis complete with score: {clarity_score}.")
-
+    result = CompetencyFeedback(score=round(clarity_score, 2), evaluation=evaluation)
+    logger.info(f"Communication clarity analysis complete with score: {result.score}.")
     return result
 
 
+def _count_substantive_vocabulary(candidate_text: str) -> int:
+    """
+    Counts distinct substantive words (longer words that aren't common filler/stopwords).
+    """
+    words = re.findall(r"[a-z']+", candidate_text.lower())
+    return len({
+        w for w in words
+        if len(w) >= MIN_SUBSTANTIVE_WORD_LENGTH and w not in _STOPWORDS
+    })
+
+
 def _analyze_engagement(
-    audio_analysis: SentimentAnalysisResult,
+    sentiments: List[SentimentResult],
+    candidate_text: str,
 ) -> CompetencyFeedback:
     """
-    Analyzes how engaging the response is based on audio sentiment and keywords.
+    Analyzes how engaging the candidate's responses were, based on how expressive their tone was
+    (share of non-neutral sentiment segments) and how varied and substantive their vocabulary was.
 
     Args:
-        audio_analysis (SentimentAnalysisResult): Audio sentiment analysis results
+        sentiments (List[SentimentResult]): Per-sentence sentiment analysis of the candidate's answers.
+        candidate_text (str): Everything the candidate said.
 
     Returns:
-        CompetencyFeedback: Score and specific feedback on engagement level
+        CompetencyFeedback: Score (0 - MAX_ENGAGEMENT_SCORE) and evaluation on engagement level
     """
     logger.info("Analyzing engagement from interview transcript.")
 
-    # Check sentiment variety in audio segments, i.e. how many different sentiment types were expressed.
-    # Goal is to avoid NEUTRAL responses and have a mix of POSITIVE and NEGATIVE sentiments to keep the interviewer engaged. 
+    score = BASE_ENGAGEMENT_SCORE
+    evaluations = []
 
-    sentiments = [segment.sentiment for segment in audio_analysis.sentiment_analysis] # extract sentiments from interview's audio segments
-    total_segments = len(sentiments)
-    result = CompetencyFeedback(score = BASE_ENGAGEMENT_SCORE)
-    
-    # Compute variety of sentiments expresssed
+    # Tone: avoid mostly NEUTRAL responses; a mix of POSITIVE/NEGATIVE keeps the interviewer engaged.
+    labels = [str(getattr(s.sentiment, "value", s.sentiment)).upper() for s in sentiments]
+    total_segments = len(labels)
     if total_segments > 0:
-        # Compute percentage of non-neurtral segments
-        neutral_count = sentiments.count("NEUTRAL")
-        emotion_variety = 1.0 - (neutral_count / total_segments) # proportion of non-neutral segments
+        neutral_ratio = labels.count("NEUTRAL") / total_segments
+        emotion_variety = 1.0 - neutral_ratio  # proportion of non-neutral segments
 
-        # Deduct points for monotone speech (i.e. mostly neutral sentiment)
         if emotion_variety < MIN_SENTIMENT_VARIETY_RATIO:
-            result.score -= MONOTONE_PENALTY
-            result.evaluation = f"Your speech was quite monotone with {int((neutral_count / total_segments) * 100)}% of your responses being neutral. Try to vary your tone to keep the listener engaged."
-        # Add points for sentiment variety
+            score -= MONOTONE_PENALTY
+            evaluations.append(
+                f"Your tone was fairly flat, with {round(neutral_ratio * 100)}% of your responses sounding neutral. Show more enthusiasm about your experiences to keep the interviewer engaged."
+            )
         else:
-            # Add points for sentiment variety if user was at most 40% expressive (i.e. 40% of responses are non-neutral)
-            variety_points = min(emotion_variety / SENTIMENT_VARIETY_BONUS_RATIO, 1) * SENTIMENT_BONUS_LIMIT
-            result.score += variety_points
-            result.evaluation = f"Great job varying your tone with {int(emotion_variety * 100)}% of your responses being expressive!"
-
-    # Compute keyword usage from highlights in audio analysis
-    high_value_keywords = [keyword for keyword in audio_analysis.highlights if keyword.rank > KEYWORD_REVELANCE_THRESHOLD]
-
-    keyword_count = len(high_value_keywords)
-    # Add points for keyword usage capped at KEYWORD_BONUS_LIMIT
-    keyword_points = min(keyword_count * KEYWORD_POINTS, KEYWORD_BONUS_LIMIT)
-    result.score += keyword_points
-
-    # Generate keyword usage feedback
-    if keyword_count <= 2:
-        result.evaluation += f" You only used {keyword_count} high-value keywords in your responses. Try to incorporate more relevant keywords to keep the interviewer engaged."
+            # full bonus once SENTIMENT_VARIETY_BONUS_RATIO of responses are expressive
+            score += min(emotion_variety / SENTIMENT_VARIETY_BONUS_RATIO, 1) * SENTIMENT_BONUS_LIMIT
+            evaluations.append(
+                f"Great job varying your tone, with {round(emotion_variety * 100)}% of your responses being expressive!"
+            )
     else:
-        result.evaluation += f" You used {keyword_count} high-value keywords effectively in your responses."
+        evaluations.append("Tone analysis wasn't available for this interview.")
 
-    result.score = round(min(max(result.score, 0), MAX_ENGAGEMENT_SCORE), 2) # ensure score is within bounds of maximum engagement score and rounded 2 decimal places
+    # Vocabulary: reward varied, substantive word choice (replaces AssemblyAI keyword highlights, which are no longer collected).
+    vocabulary = _count_substantive_vocabulary(candidate_text)
+    score += min(vocabulary / VOCABULARY_FOR_FULL_BONUS, 1) * VOCABULARY_BONUS_LIMIT
+    if vocabulary < VOCABULARY_FOR_FULL_BONUS / 2:
+        evaluations.append(
+            f"You used {vocabulary} distinct substantive words; add specific details, tools, and outcomes to make your answers more compelling."
+        )
+    else:
+        evaluations.append(f"You used a rich vocabulary of {vocabulary} distinct substantive words.")
 
+    result = CompetencyFeedback(
+        score=round(min(max(score, 0), MAX_ENGAGEMENT_SCORE), 2),
+        evaluation=" ".join(evaluations),
+    )
     logger.info(f"Engagement analysis complete with score: {result.score}.")
+    return result
 
-    return result 
+
+def generate_clarity_and_engagement(
+    transcript: str | List[str] | None,
+    duration: str | int | float | None,
+    sentiment_result: SentimentAnalysisResult | None,
+) -> dict:
+    """
+    Computes the Clarity and Engagement review-screen metrics for an interview.
+
+    Args:
+        transcript: Interview transcript as stored on the interview document.
+        duration: Interview duration as stored on the interview document ("MMm SSs") or seconds.
+        sentiment_result (SentimentAnalysisResult | None): Sentiment analysis of the candidate's answers.
+
+    Returns:
+        dict: {"clarity": {"score", "summary"}, "engagement": {"score", "summary"}} matching the
+              CompetencyMetric schema used by Feedback.overall_competency.
+    """
+    candidate_text, interviewer_text = split_transcript(transcript)
+    speaking_minutes = estimate_candidate_speaking_minutes(parse_duration_seconds(duration), interviewer_text)
+
+    clarity = _analyze_communication_clarity(candidate_text, speaking_minutes)
+    engagement = _analyze_engagement(sentiment_result.sentiment_analysis if sentiment_result else [], candidate_text)
+
+    return {
+        "clarity": {"score": round(clarity.score), "summary": clarity.evaluation},
+        "engagement": {"score": round(engagement.score), "summary": engagement.evaluation},
+    }
 
 
 def generate_competency_feedback(
@@ -243,9 +379,11 @@ def generate_competency_feedback(
     logger.info("Generating overall competency feedback.")
 
     # Generate individual competency feedback
-    communication_clarity = _analyze_communication_clarity(audio_analysis)
+    candidate_text, interviewer_text = split_transcript(getattr(audio_analysis, "transcript", ""))
+    speaking_minutes = estimate_candidate_speaking_minutes(getattr(audio_analysis, "duration", 0.0), interviewer_text)
+    communication_clarity = _analyze_communication_clarity(candidate_text, speaking_minutes)
     confidence = _analyze_confidence(audio_analysis)
-    engagement = _analyze_engagement(audio_analysis)
+    engagement = _analyze_engagement(audio_analysis.sentiment_analysis, candidate_text)
 
     # Calculate overall competency score
     overall_score = communication_clarity.score + confidence.score + engagement.score

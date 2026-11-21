@@ -4,6 +4,9 @@ import styles from "@App/styles/interview/Results.module.scss";
 import { IInterview } from "@App/lib/interview/models"
 import { Calendar, Clock, Star, BookOpenText, Crown, Heart, CirclePlus } from "lucide-react";
 
+const MAX_COMPETENCY_SCORE = 10;
+const PENDING_ANALYSIS_TEXT = "Your interview is still being analyzed. Check back shortly for this score.";
+
 /**
  * Webpage for a specific interview. 
  * @returns Webpage that displays the interview-related results
@@ -69,6 +72,11 @@ export default function InterviewResults() {
 
     }
 
+    // Clarity and Engagement are scored out of 10 by the backend (see mlapi/tasks/helpers/competency_feedback.py).
+    // They may be missing while the interview is still being analyzed.
+    const clarity = interview?.feedback?.overall_competency?.clarity;
+    const engagement = interview?.feedback?.overall_competency?.engagement;
+
     return (
         <div className={styles.performanceResults}>
             <div className={styles.resultsContainer}>
@@ -115,7 +123,7 @@ export default function InterviewResults() {
                         <p className={styles.feedbackText}>{interview?.feedback?.overall_competency.star.summary}</p>
                     </div>
 
-                    {/* Pacing Score */}
+                    {/* Clarity (pacing / speech rate) */}
                     <div className={styles.metricCard}>
                         <div className={styles.metricHeader}>
                             <div className={styles.metricIcon}>
@@ -129,11 +137,12 @@ export default function InterviewResults() {
 
                         <div className={styles.scoreBadge}>
                             <span className={styles.scoreText}>
-                                {interview?.feedback?.overall_competency.clarity.score}
+                                {clarity?.score ?? "—"}
                             </span>
+                            {clarity && <span className={styles.scoreMax}>/ {MAX_COMPETENCY_SCORE}</span>}
                         </div>
                         <p className={styles.feedbackText}>
-                            {interview?.feedback?.overall_competency.clarity.summary}
+                            {clarity?.summary ?? PENDING_ANALYSIS_TEXT}
                         </p>
                     </div>
 
@@ -157,7 +166,7 @@ export default function InterviewResults() {
                         </p>
                     </div>
 
-                    {/* Sentiment/Engagement */}
+                    {/* Engagement (tone variety + vocabulary) */}
                     <div className={styles.metricCard}>
                         <div className={styles.metricHeader}>
                             <div className={styles.metricIcon}>
@@ -165,16 +174,17 @@ export default function InterviewResults() {
                             </div>
                             <div className={styles.metricInfo}>
                                 <h3>Engagement</h3>
-                                <p>Emotional Tone</p>
+                                <p>Tone &amp; Vocabulary</p>
                             </div>
                         </div>
                         <div className={styles.scoreBadge}>
-                            <div className={styles.scoreText}>
-                                {interview?.feedback?.overall_competency.engagement.score}
-                            </div>
+                            <span className={styles.scoreText}>
+                                {engagement?.score ?? "—"}
+                            </span>
+                            {engagement && <span className={styles.scoreMax}>/ {MAX_COMPETENCY_SCORE}</span>}
                         </div>
                         <p className={styles.feedbackText}>
-                            {interview?.feedback?.overall_competency.engagement.summary}
+                            {engagement?.summary ?? PENDING_ANALYSIS_TEXT}
                         </p>
                     </div>
                 </div>
