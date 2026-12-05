@@ -19,7 +19,13 @@ BASE_ENGAGEMENT_SCORE = MAX_ENGAGEMENT_SCORE / 2 # initial score for engagement 
 MONOTONE_PENALTY = BASE_ENGAGEMENT_SCORE / 2 # points deducted for completely monotone speech
 MIN_SENTIMENT_VARIETY_RATIO = 0.2 # minimum ratio of non-neutral sentiment segments to total segments to avoid monotone penalty
 SENTIMENT_VARIETY_BONUS_RATIO = 0.35 # ratio of non-neutral sentiment segments to total segments for full sentiment variety bonus
-KEYWORD_BONUS_LIMIT = int(MAX_ENGAGEMENT_SCORE / 3) # max points gained for using keywords  
+VOCABULARY_BONUS_LIMIT = int(MAX_ENGAGEMENT_SCORE / 3) # max points gained for using varied, substantive vocabulary
 SENTIMENT_BONUS_LIMIT = int(MAX_ENGAGEMENT_SCORE / 4) # max points gained for non-neutral sentiment 
-KEYWORD_REVELANCE_THRESHOLD = 0.5 # minimum relevance for a keyword to be considered high-value
-KEYWORD_POINTS = int(KEYWORD_BONUS_LIMIT / 5) # points per high-value keyword used
+VOCABULARY_FOR_FULL_BONUS = 40 # distinct substantive words needed to earn the full vocabulary bonus
+MIN_SUBSTANTIVE_WORD_LENGTH = 4 # words shorter than this are not counted as substantive vocabulary
+
+# Transcript parsing / speaking-time estimation for clarity (pacing) analysis
+INTERVIEWER_SPEAKER_LABEL = "interviewer" # speaker label the avatar's lines are prefixed with in the transcript (lowercase)
+INTERVIEWER_WPM = 150 # assumed speaking rate of the AI interviewer, used to subtract its talk time from the session duration
+MIN_CANDIDATE_TIME_SHARE = 0.25 # lower bound on the share of the session attributed to the candidate speaking
+MIN_SPEAKING_MINUTES = 0.5 # lower bound on speaking time to avoid inflated WPM on tiny sessions
