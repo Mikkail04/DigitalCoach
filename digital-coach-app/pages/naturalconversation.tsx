@@ -9,6 +9,7 @@ import { useAuth } from "@App/lib/auth/AuthContextProvider";
 import Spinner from "@App/components/atoms/Spinner";
 import { IInterview } from "@App/lib/interview/models";
 import toast from "react-hot-toast";
+import { apiFetch } from "@App/lib/auth/apiFetch";
 import { MAX_SESSION_TIME } from "@App/components/constants";
 
 type Role = "user" | "interviewer";
@@ -53,6 +54,7 @@ export default function NaturalConversationPage() {
   const router = useRouter();
 
   const [fullTranscript, setFullTranscript] = useState(""); // transcript of the entire interview
+  const [candidateSpeakingSeconds, setCandidateSpeakingSeconds] = useState(0); // total time the user spoke, measured from AssemblyAI word timestamps
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
 
@@ -76,7 +78,7 @@ export default function NaturalConversationPage() {
 
       console.log(`Using ${host} for the host.`);
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${host}/api/heygen/session_token`,
         {
           method: "GET",
@@ -121,7 +123,7 @@ export default function NaturalConversationPage() {
     const start = Date.now();
 
     while (Date.now() - start < timeout) {
-      const response = await fetch(
+      const response = await apiFetch(
         `${host}/api/jobs/results/${jobId}`
       );
 
@@ -186,6 +188,7 @@ export default function NaturalConversationPage() {
       feedback: undefined,
       metrics: undefined,
       transcript: fullTranscript,
+      candidate_speaking_seconds: candidateSpeakingSeconds > 0 ? candidateSpeakingSeconds : null,
       sentiment: undefined,
       url: undefined,
     };
@@ -208,7 +211,7 @@ export default function NaturalConversationPage() {
       console.log(`Using ${host} for the host.`);
       console.log("Submitting Interview Session...");
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${host}/api/interview`,
         {
           method: "POST",
@@ -281,10 +284,14 @@ export default function NaturalConversationPage() {
    * @param transcript New transcript segment, this will include the speaker (e.g. "Interviewer": "Hey Adora!")
    * @param isFinal Boolean indicating whether this segment is the final transcript for the current turn.
    */
-  const updateTranscript = (transcript: string, isFinal: boolean) => {
+  const updateTranscript = (transcript: string, isFinal: boolean, speakingSeconds?: number) => {
     // only add the final transcript for this turn to the overall transcript
     if (isFinal) {
       setFullTranscript((prevTranscript) => `${prevTranscript}\n${transcript}\n`);
+      // only the user's turns report speaking time; the interviewer's don't
+      if (speakingSeconds && speakingSeconds > 0) {
+        setCandidateSpeakingSeconds((prev) => prev + speakingSeconds);
+      }
     }
   }
 

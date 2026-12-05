@@ -1,4 +1,5 @@
 """Generate and persist a report after sentiment analysis succeeds."""
+import math
 import os
 import re
 
@@ -10,13 +11,15 @@ from tasks.helpers.competency_feedback import generate_competency_feedback, _cou
 from tasks.prompts import INTERVIEW_STAR_REPORT_PROMPT
 
 
-def build_interview_report(sentiment, star: CompetencyMetric) -> InterviewReport:
+def build_interview_report(sentiment, star: CompetencyMetric, candidate_speaking_seconds: float | None = None) -> InterviewReport:
     # Sentiment segments contain candidate statements selected by the sentiment
     # prompt. Do not count interviewer dialogue or speaker labels as candidate text.
     candidate_text = "\n".join(segment.text for segment in sentiment.sentiment_analysis if segment.text.strip())
     if not candidate_text.strip():
         raise ValueError("No candidate statements were available for the report.")
-    competency = generate_competency_feedback(sentiment, candidate_transcript=candidate_text)
+    competency = generate_competency_feedback(
+        sentiment, candidate_transcript=candidate_text, candidate_speaking_seconds=candidate_speaking_seconds
+    )
     markers = _count_confidence_markers(candidate_text)
     def metric(item):
         return {"score": item.score, "summary": item.evaluation}
@@ -65,8 +68,13 @@ async def analyze_interview_report(user_id: str, interview_id: str) -> dict:
     if fenced:
         content = fenced.group(1).strip()
     star = CompetencyMetric.model_validate_json(content)
-    report = build_interview_report(sentiment, star)
     document = get_firestore_client().collection("users").document(user_id).collection("interviews").document(interview_id)
+    # measured on the frontend from AssemblyAI word timestamps; missing on older interviews, which leaves clarity unscored
+    snapshot = await document.get()
+    speaking_seconds = (snapshot.to_dict() or {}).get("candidate_speaking_seconds") if snapshot.exists else None
+    if isinstance(speaking_seconds, bool) or not isinstance(speaking_seconds, (int, float)) or not math.isfinite(speaking_seconds) or speaking_seconds <= 0:
+        speaking_seconds = None  # bad/missing value -> clarity unscored instead of failing the whole report
+    report = build_interview_report(sentiment, star, candidate_speaking_seconds=speaking_seconds)
     payload = report.model_dump(mode="json")
     await document.update(payload)
     return payload
