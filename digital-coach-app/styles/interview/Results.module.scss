@@ -90,8 +90,9 @@ $gradient-card: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 4.5rem;
+  font-size: 2.25rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   color: $white;
   box-shadow: 0 10px 20px rgba(255, 107, 53, 0.3), inset 0 -4px 10px rgba(0, 0, 0, 0.1);
   border: 4px solid rgba(255, 255, 255, 0.1);
@@ -104,6 +105,13 @@ $gradient-card: linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   margin: 0;
+}
+
+.scoreExplanation {
+  max-width: 36rem;
+  margin: 0;
+  line-height: 1.5;
+  color: #e2e8f0;
 }
 
 .metadata {

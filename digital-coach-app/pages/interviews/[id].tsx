@@ -1,8 +1,23 @@
 import { useRouter } from "next/router";
 import { useState, useEffect } from "react";
 import styles from "@App/styles/interview/Results.module.scss";
-import { IInterview } from "@App/lib/interview/models"
-import { Calendar, Clock, Star, BookOpenText, Crown, Heart, CirclePlus } from "lucide-react";
+import { IInterview } from "@App/lib/interview/models";
+import { summarizeScores } from "@App/lib/interview/scoring";
+import { Calendar, Clock, Star, BookOpenText, Crown, Heart } from "lucide-react";
+
+function describeCategories(scored: ReturnType<typeof summarizeScores>["scored"]) {
+    if (scored.length === 0) return null;
+
+    const highest = Math.max(...scored.map(({ score }) => score));
+    const lowest = Math.min(...scored.map(({ score }) => score));
+    if (scored.length === 1) return `${scored[0].name} scored ${highest}/10.`;
+    if (highest === lowest) return `All scored categories earned ${highest}/10.`;
+
+    const names = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+    const strongest = names.format(scored.filter(({ score }) => score === highest).map(({ name }) => name));
+    const focus = names.format(scored.filter(({ score }) => score === lowest).map(({ name }) => name));
+    return `You scored highest in ${strongest} (${highest}/10). Focus next on ${focus} (${lowest}/10).`;
+}
 
 /**
  * Webpage for a specific interview. 
@@ -69,6 +84,11 @@ export default function InterviewResults() {
 
     }
 
+    const { categories, scored, overall } = summarizeScores(interview);
+    const categorySummary = describeCategories(scored);
+    const missing = categories.filter(({ score }) => score === null).map(({ name }) => name);
+    const missingNames = new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(missing);
+
     return (
         <div className={styles.performanceResults}>
             <div className={styles.resultsContainer}>
@@ -76,10 +96,20 @@ export default function InterviewResults() {
                 <div className={styles.overallScore}>
                     <h1>Interview Performance</h1>
                     <div className={styles.scoreDisplay}>
-                        <div className={styles.scoreValue}>
-                            {interview?.metrics?.overall_score}
-                        </div>
                         <p className={styles.scoreLabel}>Overall Score</p>
+                        {overall === null ? (
+                            <p className={styles.scoreExplanation}>
+                                {scored.length} of {categories.length} categories scored. The overall score needs scores for {missingNames}.
+                            </p>
+                        ) : (
+                            <>
+                                <div className={styles.scoreValue}>{overall}%</div>
+                                <p className={styles.scoreExplanation}>
+                                    This score gives equal weight to STAR Method, Clarity, Confidence, and Engagement.
+                                </p>
+                            </>
+                        )}
+                        {categorySummary && <p className={styles.scoreExplanation}>{categorySummary}</p>}
                     </div>
                     <div className={styles.metadata}>
                         <div className={styles.metadataItem}>
@@ -109,7 +139,7 @@ export default function InterviewResults() {
 
                         <div className={styles.scoreBadge}>
                             <span className={styles.scoreText}>
-                                {interview?.feedback?.overall_competency.star.score}
+                                {categories[0].score ?? "Not available"}
                             </span>
                         </div>
                         <p className={styles.feedbackText}>{interview?.feedback?.overall_competency.star.summary}</p>
@@ -129,7 +159,7 @@ export default function InterviewResults() {
 
                         <div className={styles.scoreBadge}>
                             <span className={styles.scoreText}>
-                                {interview?.feedback?.overall_competency.clarity.score}
+                                {categories[1].score ?? "Not available"}
                             </span>
                         </div>
                         <p className={styles.feedbackText}>
@@ -149,7 +179,7 @@ export default function InterviewResults() {
                             </div>
                         </div>
                         <div className={styles.scoreBadge}>
-                            <div className={styles.scoreText}>{interview?.feedback?.overall_competency.confidence.score}    
+                            <div className={styles.scoreText}>{categories[2].score ?? "Not available"}
                             </div>
                         </div>
                         <p className={styles.feedbackText}>
@@ -170,7 +200,7 @@ export default function InterviewResults() {
                         </div>
                         <div className={styles.scoreBadge}>
                             <div className={styles.scoreText}>
-                                {interview?.feedback?.overall_competency.engagement.score}
+                                {categories[3].score ?? "Not available"}
                             </div>
                         </div>
                         <p className={styles.feedbackText}>

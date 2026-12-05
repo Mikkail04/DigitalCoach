@@ -16,6 +16,7 @@ import {
     orderBy,
 } from "firebase/firestore";
 import { IInterview } from "@App/lib/interview/models";
+import { summarizeScores } from "@App/lib/interview/scoring";
 import { db } from "@App/lib/firebase/firebase.config";
 import { useAuth } from "@App/lib/auth/AuthContextProvider";
 import Spinner from "@App/components/atoms/Spinner";
@@ -79,7 +80,7 @@ export default function ProgressPage() {
      */
     const calculateAverage = (data: IInterview[]) => {
         const scores = data
-            .map((interview) => interview.metrics?.overall_score)
+            .map((interview) => summarizeScores(interview).overall)
             .filter(
                 (score): score is number =>
                     typeof score === "number"
@@ -103,32 +104,22 @@ export default function ProgressPage() {
      */
     const calculateImprovement = (data: IInterview[]) => {
         const completed = data
-            .filter(
-                (interview) =>
-                    typeof interview.metrics?.overall_score === "number"
-            )
-            .sort((a, b) => {
-                const dateA = new Date(
-                    `${a.date} ${a.timeStarted}`
-                ).getTime();
-
-                const dateB = new Date(
-                    `${b.date} ${b.timeStarted}`
-                ).getTime();
-
-                return dateA - dateB;
-            });
+            .flatMap((interview) => {
+                const { overall } = summarizeScores(interview);
+                return overall === null ? [] : [{
+                    score: overall,
+                    timestamp: new Date(`${interview.date} ${interview.timeStarted}`).getTime(),
+                }];
+            })
+            .sort((a, b) => a.timestamp - b.timestamp);
 
         if (completed.length < 2) {
             setImprovement(0);
             return;
         }
 
-        const firstScore =
-            completed[0].metrics!.overall_score;
-
-        const latestScore =
-            completed[completed.length - 1].metrics!.overall_score;
+        const firstScore = completed[0].score;
+        const latestScore = completed[completed.length - 1].score;
 
         if (firstScore === 0) {
             setImprovement(0);
@@ -150,6 +141,7 @@ export default function ProgressPage() {
      * to its results page.
      */
     const createInterviewBtn = (interview: IInterview) => {
+        const { overall } = summarizeScores(interview);
         return (
             <div
                 key={interview.id}
@@ -160,7 +152,7 @@ export default function ProgressPage() {
                         <div className={styles.itemPrimary}>
                             <div className={styles.scoreBadge}>
                                 <span className={styles.scoreValue}>
-                                    {interview.metrics?.overall_score ?? "-"}
+                                    {overall ?? "-"}
                                 </span>
                             </div>
 
