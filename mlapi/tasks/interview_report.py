@@ -11,16 +11,16 @@ from tasks.helpers.competency_feedback import generate_competency_feedback, _cou
 from tasks.prompts import INTERVIEW_STAR_REPORT_PROMPT
 
 
-def build_interview_report(sentiment, star: CompetencyMetric, candidate_speaking_seconds: float | None = None) -> InterviewReport:
+def build_interview_report(sentiment, star: CompetencyMetric, candidate_speaking_seconds: float | None = None, raw_candidate_transcript: str | None = None) -> InterviewReport:
     # Sentiment segments contain candidate statements selected by the sentiment
     # prompt. Do not count interviewer dialogue or speaker labels as candidate text.
     candidate_text = "\n".join(segment.text for segment in sentiment.sentiment_analysis if segment.text.strip())
     if not candidate_text.strip():
         raise ValueError("No candidate statements were available for the report.")
     competency = generate_competency_feedback(
-        sentiment, candidate_transcript=candidate_text, candidate_speaking_seconds=candidate_speaking_seconds
+        sentiment, candidate_transcript=candidate_text, candidate_speaking_seconds=candidate_speaking_seconds, raw_candidate_transcript=raw_candidate_transcript
     )
-    markers = _count_confidence_markers(candidate_text)
+    markers = _count_confidence_markers(raw_candidate_transcript) if raw_candidate_transcript and re.search(r"\w", raw_candidate_transcript) else None
     def metric(item):
         return {"score": item.score, "summary": item.evaluation}
     # Overall score (0-100) = average of the four 0-10 category scores x 10.
@@ -47,7 +47,7 @@ def build_interview_report(sentiment, star: CompetencyMetric, candidate_speaking
             },
         },
         "metrics": {
-            "filler_count": markers["filler_words"],
+            "filler_count": markers["filler_words"] if markers is not None else None,
             # Total interview duration is not candidate speaking time. Do not
             # invent WPM or use sentiment classification confidence as a
             # performance score.
@@ -87,7 +87,8 @@ async def analyze_interview_report(user_id: str, interview_id: str) -> dict:
     speaking_seconds = (snapshot.to_dict() or {}).get("candidate_speaking_seconds") if snapshot.exists else None
     if isinstance(speaking_seconds, bool) or not isinstance(speaking_seconds, (int, float)) or not math.isfinite(speaking_seconds) or speaking_seconds <= 0:
         speaking_seconds = None  # bad/missing value -> clarity unscored instead of failing the whole report
-    report = build_interview_report(sentiment, star, candidate_speaking_seconds=speaking_seconds)
+    raw_text = (snapshot.to_dict() or {}).get("candidate_transcript") if snapshot.exists else None
+    report = build_interview_report(sentiment, star, candidate_speaking_seconds=speaking_seconds, raw_candidate_transcript=raw_text if isinstance(raw_text, str) else None)
     payload = report.model_dump(mode="json")
     await document.update(payload)
     return payload
