@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from utils.logger_config import get_logger
 from schemas import (
     CreateInterviewResponse,
@@ -8,7 +8,8 @@ from schemas import (
     GetInterviewResponse,
 )
 from services.firebase_setup import get_firestore_client
-from fastapi import HTTPException
+from fastapi import HTTPException, status
+from services.auth_guard import require_user
 from fastapi.responses import FileResponse
 import os
 
@@ -25,12 +26,14 @@ from services.orchestrator import start_interview_analysis
     summary="Create partially populated interview given after user finishes their interview.",
     description="Creates interview document populated with initial data from user's interview before it gets analyzed.",
 )
-async def create_interview(request: CreateInterviewRequest):
-    db = get_firestore_client()
+async def create_interview(request: CreateInterviewRequest, uid: str = Depends(require_user)):
+    if request.userId != uid:
+        raise HTTPException(status_code=403, detail="Cannot create another user's interview")
     logger.info(
         f"Attempting to create new interview document for user={request.userId}..."
     )
     try:
+        db = get_firestore_client()
         # convert interview pydantic object into a dictionary
         interview = request.interview.model_dump()
 
@@ -54,12 +57,16 @@ async def create_interview(request: CreateInterviewRequest):
         analysisRequest = AnalyzeInterviewRequest(
             user_id=request.userId, interview_id=interview["id"]
         )
-        job_id = start_interview_analysis(analysisRequest)
+        try:
+            job_id = start_interview_analysis(analysisRequest)
+        except Exception:
+            logger.exception("Interview saved, but analysis could not be queued")
+            return CreateInterviewResponse(success=True)
 
         return CreateInterviewResponse(job_id=job_id, success=True)
     except Exception as e:
-        logger.info(f"Failed to create interview: {e}")
-        return CreateInterviewResponse(success=False)
+        logger.exception("Failed to create interview")
+        raise HTTPException(status_code=500, detail="Unable to save interview.") from e
 
 
 # GET /api/interview
@@ -69,21 +76,23 @@ async def create_interview(request: CreateInterviewRequest):
     summary="Get interview document given user and interview id.",
     description="Retrieves an interview document with a given id from a user with a given id.",
 )
-async def get_interview(request: GetInterviewRequest):
+async def get_interview(userId: str, interviewId: str, uid: str = Depends(require_user)):
+    if userId != uid:
+        raise HTTPException(status_code=403, detail="Cannot read another user's interview")
     db = get_firestore_client()
     logger.info(
-        f"Attempting to retrieve interview document with id {request.interviewId} from user={request.userId}..."
+        f"Attempting to retrieve interview document with id {interviewId} from user={userId}..."
     )
     try:
         interview = await (
             db.collection("users")
-            .document(request.userId)
+            .document(userId)
             .collection("interviews")
-            .document(request.interviewId)
+            .document(interviewId)
             .get()
         )
         logger.info("Retrieved interview!")
-        return GetInterviewResponse(interview=interview)
+        return GetInterviewResponse(interview=interview.to_dict() if interview.exists else None)
     except Exception as e:
         logger.info(f"Failed to retrieve interview: {e}")
         return GetInterviewResponse(interview=None)
@@ -95,6 +104,11 @@ async def get_interview(request: GetInterviewRequest):
     description="Returns the audio/video file for a given interview id so the user can download it.",
 )
 async def download_interview(interview_id: str):
+    # No ownership mapping from interview ID to Firebase UID exists here.
+    # Deny access until recordings are stored and looked up by (uid, interview_id).
+    raise HTTPException(status_code=404, detail="Download endpoint disabled")
+
+    # Legacy implementation (unreachable):
     """
     Args:
         user_id: ID of the user
