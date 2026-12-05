@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22 # @google-cloud/cloud-sql-connector requires >=22, eslint requires >=22.13
 
       # the app uses yarn (yarn.lock); there is no package-lock.json for npm ci
       - run: yarn install --frozen-lockfile
@@ -43,4 +43,5 @@ jobs:
       - run: pip install pipenv
       - run: pipenv install --dev
       # tests_old/ imports removed classes and needs a live Redis; routes/test_firebase.py is a route, not a test
-      - run: pipenv run pytest tests test_sentiment_response.py
+      # python -m puts mlapi/ on sys.path; plain pytest adds its parent (mlapi has __init__.py), breaking `import schemas`
+      - run: pipenv run python -m pytest tests test_sentiment_response.py

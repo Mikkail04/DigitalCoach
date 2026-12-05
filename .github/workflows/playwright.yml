@@ -11,7 +11,7 @@ jobs:
       with:
         node-version: lts/*
     - name: Install dependencies
-      run: npm ci
+      run: yarn install --frozen-lockfile # repo uses yarn.lock; there is no package-lock.json for npm ci
 
     - name: Install Playwright Browsers
       run: npx playwright install --with-deps
