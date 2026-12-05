@@ -23,6 +23,19 @@ def build_interview_report(sentiment, star: CompetencyMetric, candidate_speaking
     markers = _count_confidence_markers(candidate_text)
     def metric(item):
         return {"score": item.score, "summary": item.evaluation}
+    # Overall score (0-100) = average of the four 0-10 category scores x 10.
+    # Only computed when every category was scored; never average a partial set.
+    category_scores = [
+        star.score,
+        competency.communication_clarity.score,
+        competency.confidence.score,
+        competency.engagement.score,
+    ]
+    overall_score = (
+        round(sum(category_scores) / len(category_scores) * 10)
+        if all(score is not None for score in category_scores)
+        else None
+    )
     return InterviewReport.model_validate({
         "feedback": {
             "ai_feedback": star.summary + "\n" + competency.summary,
@@ -36,10 +49,10 @@ def build_interview_report(sentiment, star: CompetencyMetric, candidate_speaking
         "metrics": {
             "filler_count": markers["filler_words"],
             # Total interview duration is not candidate speaking time. Do not
-            # invent WPM, average only available competencies, or use sentiment
-            # classification confidence as a performance score.
+            # invent WPM or use sentiment classification confidence as a
+            # performance score.
             "wpm": None,
-            "overall_score": None,
+            "overall_score": overall_score,
         },
     })
 
