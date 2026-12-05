@@ -54,6 +54,7 @@ export default function NaturalConversationPage() {
   const router = useRouter();
 
   const [fullTranscript, setFullTranscript] = useState(""); // transcript of the entire interview
+  const [candidateSpeakingSeconds, setCandidateSpeakingSeconds] = useState(0); // total time the user spoke, measured from AssemblyAI word timestamps
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
 
@@ -187,6 +188,7 @@ export default function NaturalConversationPage() {
       feedback: undefined,
       metrics: undefined,
       transcript: fullTranscript,
+      candidate_speaking_seconds: candidateSpeakingSeconds > 0 ? candidateSpeakingSeconds : null,
       sentiment: undefined,
       url: undefined,
     };
@@ -282,10 +284,14 @@ export default function NaturalConversationPage() {
    * @param transcript New transcript segment, this will include the speaker (e.g. "Interviewer": "Hey Adora!")
    * @param isFinal Boolean indicating whether this segment is the final transcript for the current turn.
    */
-  const updateTranscript = (transcript: string, isFinal: boolean) => {
+  const updateTranscript = (transcript: string, isFinal: boolean, speakingSeconds?: number) => {
     // only add the final transcript for this turn to the overall transcript
     if (isFinal) {
       setFullTranscript((prevTranscript) => `${prevTranscript}\n${transcript}\n`);
+      // only the user's turns report speaking time; the interviewer's don't
+      if (speakingSeconds && speakingSeconds > 0) {
+        setCandidateSpeakingSeconds((prev) => prev + speakingSeconds);
+      }
     }
   }
 

@@ -42,6 +42,7 @@ export interface IInterview {
   feedback?: IFeedback | null;
   metrics?: IMetrics | null;
   transcript?: string[] | string | null;
+  candidate_speaking_seconds?: number | null; // time the user actually spoke (AssemblyAI word timestamps); used for clarity pacing
   sentiment?: string | ISentiments | null;
   url?: string | null;
 }

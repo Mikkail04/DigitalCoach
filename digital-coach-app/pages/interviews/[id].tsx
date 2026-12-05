@@ -7,6 +7,32 @@ import { useAuth } from "@App/lib/auth/AuthContextProvider";
 import { IInterview } from "@App/lib/interview/models"
 import { Calendar, Clock, Star, BookOpenText, Crown, Heart, CirclePlus } from "lucide-react";
 
+type Tone = "positive" | "neutral" | "negative";
+const TONES: Tone[] = ["positive", "neutral", "negative"];
+
+/**
+ * Reads the saved sentiment analysis: either the backend's JSON string ({ sentiment_analysis: [{ text, sentiment }] })
+ * or an object of percentages. Returns null when there is nothing usable.
+ */
+function parseSentiment(raw: IInterview["sentiment"]) {
+    if (!raw) return null;
+    if (typeof raw !== "string") {
+        return { segments: [] as { text: string; tone: Tone }[], percents: raw as Record<Tone, number> };
+    }
+    try {
+        const segments = (JSON.parse(raw).sentiment_analysis ?? [])
+            .map((s: { text: string; sentiment: string }) => ({ text: s.text, tone: String(s.sentiment).toLowerCase() as Tone }))
+            .filter((s: { text: string; tone: Tone }) => s.text && TONES.includes(s.tone));
+        if (!segments.length) return null;
+        const percents = Object.fromEntries(TONES.map((t) =>
+            [t, Math.round((segments.filter((s: { tone: Tone }) => s.tone === t).length / segments.length) * 100)]
+        )) as Record<Tone, number>;
+        return { segments: segments as { text: string; tone: Tone }[], percents };
+    } catch {
+        return null;
+    }
+}
+
 /**
  * Webpage for a specific interview. 
  * @returns Webpage that displays the interview-related results
@@ -43,6 +69,7 @@ export default function InterviewResults() {
     }, [router.isReady, router.query.id, user, authLoading]);
 
     if (loading) return <p role="status">Loading interview...</p>;
+    const sentiment = parseSentiment(interview?.sentiment);
     if (error) return <p role="alert">{error}</p>;
 
     return (
@@ -91,7 +118,7 @@ export default function InterviewResults() {
                         <p className={styles.feedbackText}>{interview?.feedback?.overall_competency?.star?.summary ?? "Feedback has not been generated."}</p>
                     </div>
 
-                    {/* Pacing Score */}
+                    {/* Clarity (pacing) */}
                     <div className={styles.metricCard}>
                         <div className={styles.metricHeader}>
                             <div className={styles.metricIcon}>
@@ -107,6 +134,7 @@ export default function InterviewResults() {
                             <span className={styles.scoreText}>
                                 {interview?.feedback?.overall_competency?.clarity?.score ?? "Not available"}
                             </span>
+                            {interview?.feedback?.overall_competency?.clarity?.score != null && <span className={styles.scoreMax}>/ 10</span>}
                         </div>
                         <p className={styles.feedbackText}>
                             {interview?.feedback?.overall_competency?.clarity?.summary ?? "Feedback has not been generated."}
@@ -141,13 +169,14 @@ export default function InterviewResults() {
                             </div>
                             <div className={styles.metricInfo}>
                                 <h3>Engagement</h3>
-                                <p>Emotional Tone</p>
+                                <p>Tone &amp; Vocabulary</p>
                             </div>
                         </div>
                         <div className={styles.scoreBadge}>
                             <div className={styles.scoreText}>
                                 {interview?.feedback?.overall_competency?.engagement?.score ?? "Not available"}
                             </div>
+                            {interview?.feedback?.overall_competency?.engagement?.score != null && <span className={styles.scoreMax}>/ 10</span>}
                         </div>
                         <p className={styles.feedbackText}>
                             {interview?.feedback?.overall_competency?.engagement?.summary ?? "Feedback has not been generated."}
@@ -158,9 +187,44 @@ export default function InterviewResults() {
                 <section>
                     <h2>Transcript</h2>
                     <p style={{ whiteSpace: "pre-wrap" }}>{Array.isArray(interview?.transcript) ? interview.transcript.join("\n") : interview?.transcript || "No transcript was recorded."}</p>
-                    <h2>Sentiment analysis</h2>
-                    <p>{interview?.sentiment ? "Analysis saved." : "Analysis is pending or could not be completed."}</p>
-                    {interview?.sentiment && <pre style={{ whiteSpace: "pre-wrap" }}>{typeof interview.sentiment === "string" ? interview.sentiment : JSON.stringify(interview.sentiment, null, 2)}</pre>}
+                </section>
+
+                {/* Sentiment Analysis */}
+                <section className={styles.sentimentSection}>
+                    <h2>Sentiment Analysis</h2>
+                    {sentiment ? (
+                        <>
+                            <div
+                                className={styles.sentimentBar}
+                                role="img"
+                                aria-label={TONES.map((t) => `${t} ${sentiment.percents[t]}%`).join(", ")}
+                            >
+                                {TONES.map((t) => (
+                                    <span key={t} className={styles[t]} style={{ width: `${sentiment.percents[t]}%` }} />
+                                ))}
+                            </div>
+                            <ul className={styles.sentimentLegend}>
+                                {TONES.map((t) => (
+                                    <li key={t}>
+                                        <span className={`${styles.toneDot} ${styles[t]}`} />
+                                        {t[0].toUpperCase() + t.slice(1)} {sentiment.percents[t]}%
+                                    </li>
+                                ))}
+                            </ul>
+                            {sentiment.segments.length > 0 && (
+                                <ul className={styles.sentimentList}>
+                                    {sentiment.segments.map((segment, i) => (
+                                        <li key={i}>
+                                            <span className={`${styles.toneTag} ${styles[segment.tone]}`}>{segment.tone}</span>
+                                            <span>{segment.text}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </>
+                    ) : (
+                        <p className={styles.feedbackText}>Sentiment analysis is still running or could not be completed for this interview.</p>
+                    )}
                 </section>
 
                 {/* Action Buttons */}
