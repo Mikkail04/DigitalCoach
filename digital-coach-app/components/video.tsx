@@ -16,7 +16,7 @@ interface VideoRecorderProps {
     timeLeft: number; // timer
     setTimeLeft: React.Dispatch<React.SetStateAction<number>>; // pass in the setter for the parent's timeLeft state
     setCameraError: React.Dispatch<React.SetStateAction<string>>; // pass in the setter for the parent's cameraError state
-onTranscriptChange?: (transcript: string, isFinal: boolean, speakingSeconds?: number) => void; // optional callback for sending the transcript (and how long the user spoke in that turn) to the parent component
+onTranscriptChange?: (transcript: string, isFinal: boolean, speakingSeconds?: number, candidateText?: string) => void; // optional callback for sending the transcript (and how long the user spoke in that turn) to the parent component
 }
 
 /**
@@ -280,7 +280,8 @@ if (!host) {
                 onTranscriptChange(
                     `${userData?.name || "User"}: ${message.transcript}`,
                     true,
-                    speakingSeconds
+                    speakingSeconds,
+                    message.transcript
                 );
             }
         });

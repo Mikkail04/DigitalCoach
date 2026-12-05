@@ -72,6 +72,7 @@ class Interview(BaseModel):
     feedback: Feedback | None = None
     metrics: Metrics | None = None
     transcript: list[str] | str | None = None # transcript may either be an array of dialogues from avatar and user or a single long string
+    candidate_transcript: str | None = None # finalized candidate turns only
     candidate_speaking_seconds: float | None = Field(None, gt=0, allow_inf_nan=False) # time the candidate actually spoke, from AssemblyAI word timestamps
     sentiment: str | SentimentPercents | None = None
     url: str | None = None # download for user's side of the interview

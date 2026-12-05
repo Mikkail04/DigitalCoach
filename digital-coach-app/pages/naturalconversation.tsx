@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import AuthGuard from "@App/lib/auth/AuthGuard";
 import { v4 as uuidv4 } from "uuid";
 import styles from "@App/styles/interview/NaturalConversationPage.module.scss";
@@ -55,6 +55,9 @@ export default function NaturalConversationPage() {
 
   const [fullTranscript, setFullTranscript] = useState(""); // transcript of the entire interview
   const [candidateSpeakingSeconds, setCandidateSpeakingSeconds] = useState(0); // total time the user spoke, measured from AssemblyAI word timestamps
+  const candidateTranscript = useRef<string[]>([]);
+  const confidenceTiming = useRef(0);
+  const missingConfidenceTiming = useRef(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
 
@@ -189,6 +192,7 @@ export default function NaturalConversationPage() {
       metrics: undefined,
       transcript: fullTranscript,
       candidate_speaking_seconds: candidateSpeakingSeconds > 0 ? candidateSpeakingSeconds : null,
+      candidate_transcript: !missingConfidenceTiming.current && confidenceTiming.current > 0 && Math.abs(confidenceTiming.current - candidateSpeakingSeconds) < 0.000001 ? candidateTranscript.current.join("\n") || null : null,
       sentiment: undefined,
       url: undefined,
     };
@@ -284,10 +288,18 @@ export default function NaturalConversationPage() {
    * @param transcript New transcript segment, this will include the speaker (e.g. "Interviewer": "Hey Adora!")
    * @param isFinal Boolean indicating whether this segment is the final transcript for the current turn.
    */
-  const updateTranscript = (transcript: string, isFinal: boolean, speakingSeconds?: number) => {
+  const updateTranscript = (transcript: string, isFinal: boolean, speakingSeconds?: number, candidateText?: string) => {
     // only add the final transcript for this turn to the overall transcript
     if (isFinal) {
       setFullTranscript((prevTranscript) => `${prevTranscript}\n${transcript}\n`);
+      if (candidateText?.trim()) {
+        candidateTranscript.current.push(candidateText);
+        if (speakingSeconds && Number.isFinite(speakingSeconds) && speakingSeconds > 0) {
+          confidenceTiming.current += speakingSeconds;
+        } else {
+          missingConfidenceTiming.current = true;
+        }
+      }
       // only the user's turns report speaking time; the interviewer's don't
       if (speakingSeconds && speakingSeconds > 0) {
         setCandidateSpeakingSeconds((prev) => prev + speakingSeconds);
