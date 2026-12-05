@@ -25,6 +25,7 @@ jobs:
         # docker compose, which accept any API key, so placeholders are used when the secrets aren't set.
         # The project ID must match docker-compose.yml (digitalcoach-31674).
         echo "NEXT_PUBLIC_USE_FIREBASE_EMULATOR=true" >> digital-coach-app/.env
+        echo "NEXT_PUBLIC_HOST=http://localhost:8000" >> digital-coach-app/.env # backend API from docker-compose.yml
         echo "NEXT_PUBLIC_FIREBASE_API_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY || 'ci-placeholder' }}" >> digital-coach-app/.env
         echo "NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || 'digitalcoach-31674.firebaseapp.com' }}" >> digital-coach-app/.env
         echo "NEXT_PUBLIC_FIREBASE_PROJECT_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'digitalcoach-31674' }}" >> digital-coach-app/.env
