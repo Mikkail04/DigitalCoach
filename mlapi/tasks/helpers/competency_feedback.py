@@ -32,7 +32,7 @@ def _count_confidence_markers(transcript: str) -> dict[str, int]:
     def count(phrases):
         pattern = r"\b(?:" + "|".join(re.escape(p) for p in sorted(phrases, key=len, reverse=True)) + r")\b"
         return len(re.findall(pattern, transcript, re.IGNORECASE))
-    return {"filler_words": count(FILLER_WORDS), "hedge_phrases": count(HEDGE_PHRASES)}
+    return {"filler_words": count(FILLER_WORDS - {"like"}), "hedge_phrases": count(HEDGE_PHRASES)}
 
 
 def _minutes(candidate_speaking_seconds: float | None) -> float | None:
@@ -44,16 +44,25 @@ def _minutes(candidate_speaking_seconds: float | None) -> float | None:
 
 
 def _analyze_confidence(transcript: str, candidate_speaking_seconds: float | None) -> CompetencyFeedback:
+    # missing evidence should not be treated as perfect confidence
+    if not transcript or not re.search(r"\w", transcript) or isinstance(candidate_speaking_seconds, bool) or not isinstance(candidate_speaking_seconds, (int, float)) or not math.isfinite(candidate_speaking_seconds) or candidate_speaking_seconds <= 0:
+        return CompetencyFeedback(score=None, evaluation="Not enough candidate transcript or speaking time to evaluate filler and hedge usage.")
     counts = _count_confidence_markers(transcript)
-    minutes = _minutes(candidate_speaking_seconds)
-    description = f"Detected {counts['filler_words']} filler words/phrases and {counts['hedge_phrases']} hedge phrases."
-    if minutes is None:
-        return CompetencyFeedback(score=None, evaluation=description + " A rate-based score requires candidate speaking time.")
+    minutes = candidate_speaking_seconds / 60
+    if minutes <= 0:
+        return CompetencyFeedback(score=None, evaluation="Speaking time is too small to evaluate.")
     weighted_rate = (counts["filler_words"] * FILLER_WEIGHT + counts["hedge_phrases"] * HEDGE_WEIGHT) / minutes
+    if not math.isfinite(weighted_rate):
+        return CompetencyFeedback(score=None, evaluation="Speech marker rate could not be measured.")
     deduction = max(0, weighted_rate - FILLER_HEDGE_BUFF) * FILLER_HEDGE_SENS
+    advice = "Your detected speech markers are within the target rate."
+    if deduction > 0:
+        advice = "Try brief pauses instead of filler words. " if counts["filler_words"] else ""
+        if counts["hedge_phrases"]:
+            advice += "Use direct wording when you are certain, while keeping appropriate uncertainty."
     return CompetencyFeedback(
         score=round(max(0, MAX_CONFIDENCE_SCORE - deduction), 2),
-        evaluation=description + f" Weighted marker rate: {weighted_rate:.1f} per minute. This is a transcript-based indicator, not a direct measure of confidence.",
+        evaluation=f"Detected {counts['filler_words']} filler words/phrases and {counts['hedge_phrases']} hedge phrases. Weighted marker rate: {weighted_rate:.1f} per minute. {advice.strip()} This is a transcript-based indicator, not a direct measure of confidence.",
     )
 
 
@@ -110,6 +119,7 @@ def generate_competency_feedback(
     *,
     candidate_transcript: str,
     candidate_speaking_seconds: float | None = None,
+    raw_candidate_transcript: str | None = None,
 ) -> OverallCompetencyFeedback:
     """Apply existing formulas without inventing missing timing or keyword data.
 
@@ -119,7 +129,7 @@ def generate_competency_feedback(
     if not candidate_transcript.strip():
         raise ValueError("Candidate transcript must not be empty.")
     clarity = _analyze_communication_clarity(candidate_transcript, candidate_speaking_seconds)
-    confidence = _analyze_confidence(candidate_transcript, candidate_speaking_seconds)
+    confidence = _analyze_confidence(raw_candidate_transcript or "", candidate_speaking_seconds)
     engagement = _analyze_engagement(audio_analysis, candidate_transcript)
     components = (clarity, confidence, engagement)
     overall = round(sum(item.score for item in components), 2) if all(item.score is not None for item in components) else None
